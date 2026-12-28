@@ -1,24 +1,23 @@
 """
 Generate all figures for the Research Paper Recommender writeup / README.
 
-Every number is HARDCODED from the final runs — these results are locked, and
-the training log survives only as a saved snapshot (see PROVENANCE below), so
-there is nothing to re-derive and nothing to re-run.
+Every number is HARDCODED, copied from the output of the script named beside each
+figure. If you rerun one of those scripts and a number changes, change it here too.
 
 PROVENANCE (important — two training runs exist, don't mix them):
   * The EVALUATED model is user_history_encoder_best.pt, produced by the
-    NORMALIZED + HARD-NEGATIVE retrain. Verified: best.pt != last.pt, so early
+    NORMALIZED + CHAIN-GUARDED retrain (random in-batch negatives). Verified: best.pt != last.pt, so early
     stopping fired and `best` is an earlier epoch. Its log is TRAINING_LOG below
-    (val loss ~0.32 scale — hard negatives make the triplet task much harder).
-  * An earlier abandoned run (random negatives, val ~0.065 scale, 8 epochs, no
+    (val loss ~0.32 scale; see "On the loss scale" in ABLATION.md).
+  * An earlier abandoned run (no chain guard, val ~0.065 scale, 8 epochs, no
     early stop) is NOT the model behind any result here. Ignore it.
 
 Outputs 5 PNGs into figures/:
   1. coldstart_convergence.png  -- THE figure. 4 methods x input levels + popularity floor.
   2. training_curves.png        -- train falls / val RISES: genuine overfitting, early stop.
   3. popularity_bias.png        -- citation-quartile skew, model vs mean-pool vs corpus.
-  4. main_eval.png              -- headline benchmark: model vs 3 baselines.
-  5. histlen_gap.png            -- model vs mean-pool R@10 by history length; gap widens.
+  4. main_eval.png              -- headline benchmark with 95% intervals, 20,000 users.
+  5. histlen_gap.png            -- model vs mean-pool R@10 by history length, 95% intervals, 20,000 users.
 
 Style: clean-academic, readable on GitHub. Colours are SEMANTIC and consistent
 across every figure: blue = mean-pool (the winner), red = attention tower (the
@@ -112,7 +111,7 @@ def fig_coldstart():
 
 # =============================================================================
 # 2. TRAINING CURVES  (the overfit story — REAL divergence)
-#    Hard-negative retrain. Train falls, val RISES. Best val = epoch 1.
+#    Chain-guarded retrain. Train falls, val RISES. Best val = epoch 1.
 #    Early stopping fires at epoch 4 (patience=3 exhausted after epoch 1).
 #    Verified independently: best.pt != last.pt, so early stop did trigger.
 # =============================================================================
@@ -141,9 +140,9 @@ def fig_training_curves():
     ax1b.grid(False)
 
     ax1.axvline(best_epoch, color="#444444", ls="--", lw=1.3, alpha=0.7)
-    ax1.text(best_epoch + 0.08, max(train) * 0.995,
+    ax1.text(best_epoch + 0.08, min(train),
              f"best val (epoch {best_epoch})\n← checkpoint evaluated",
-             fontsize=8.5, va="top", color="#444444")
+             fontsize=8.5, va="bottom", color="#444444")
     ax1.set_title("Train loss falls while validation loss rises")
     ax1.legend(handles=[
         plt.Line2D([], [], color=C_MPOOL, marker="o", lw=2.2, label="Train loss"),
@@ -162,13 +161,13 @@ def fig_training_curves():
     ax2.set_ylabel("Loss relative to epoch 1")
     ax2.set_title("Divergence: −10.7% train vs +2.3% validation")
     ax2.set_xticks(epochs)
-    ax2.legend(loc="center left", fontsize=9)
+    ax2.legend(loc="center right", fontsize=9)
 
     fig.suptitle("Overfitting, as designed — the correlated sliding-window data "
                  "produced genuine train/val divergence\n"
-                 "Hard-negative retrain · early stopping fired at epoch 4 "
-                 "(patience=3) · epoch-1 checkpoint used for all results",
-                 fontsize=11.5, y=1.10)
+                 "Chain-guarded retrain · early stopping fired at epoch 4 "
+                 "(patience=3) · epoch-1 checkpoint used for Experiments 1 to 6",
+                 fontsize=11.5, y=1.04)
     fig.tight_layout()
     fig.savefig(f"{OUT_DIR}/training_curves.png", bbox_inches="tight")
     plt.close(fig)
@@ -218,35 +217,35 @@ def fig_popularity_bias():
 
 # =============================================================================
 # 4. MAIN EVAL  (the headline benchmark)
+#    evaluate.py and evaluate.py --cotrained, 20,000 test users (5,961 chains).
 # =============================================================================
 def fig_main_eval():
-    methods = ["Mean-pool\n(no parameters)", "Model\n(attention)", "Popularity", "Random"]
-    recall  = [0.0225, 0.0140, 0.0075, 0.0000]
-    ndcg    = [0.0113, 0.0074, 0.0038, 0.0000]
-    colors  = [C_MPOOL, C_TOWER, C_POP, "#cccccc"]
+    rows = [  # label, Recall@10, 95% interval, colour
+        ("Co-citation counts",          0.0896, 0.0847, 0.0942, "#444444"),
+        ("Mean-pool, co-trained",       0.0432, 0.0399, 0.0462, C_MPOOL),
+        ("Attention, co-trained",       0.0310, 0.0283, 0.0336, C_TOWER),
+        ("Mean-pool, original",         0.0213, 0.0192, 0.0234, C_MPOOL),
+        ("Attention, original",         0.0134, 0.0117, 0.0151, C_TOWER),
+        ("Popularity",                  0.0075, 0.0062, 0.0088, C_CAT),
+    ]
+    y = np.arange(len(rows))[::-1]
+    recall = np.array([r[1] for r in rows])
+    err = np.array([[r[1] - r[2] for r in rows], [r[3] - r[1] for r in rows]])
 
-    x = np.arange(len(methods))
-    w = 0.36
-
-    fig, ax = plt.subplots(figsize=(8, 4.6))
-    b1 = ax.bar(x - w/2, recall, w, color=colors, edgecolor="white")
-    b2 = ax.bar(x + w/2, ndcg,   w, color=colors, alpha=0.55, edgecolor="white")
-
-    for bars, vals in ((b1, recall), (b2, ndcg)):
-        for bar, v in zip(bars, vals):
-            ax.text(bar.get_x() + bar.get_width()/2, v + 0.0004, f"{v:.4f}",
-                    ha="center", fontsize=8)
-
-    ax.set_xticks(x)
-    ax.set_xticklabels(methods)
-    ax.set_ylabel("Score")
-    ax.set_title("Main benchmark: the no-parameter mean-pool baseline beats\n"
-                 "the trained attention model")
-    ax.set_ylim(0, max(recall) * 1.30)
-    ax.legend(handles=[Patch(facecolor="#888888", label="Recall@10"),
-                       Patch(facecolor="#888888", alpha=0.55, label="NDCG@10")],
-              loc="upper right", fontsize=9)
-
+    fig, ax = plt.subplots(figsize=(8.5, 4.2))
+    ax.barh(y, recall, height=0.62, color=[r[4] for r in rows],
+            xerr=err, error_kw={"ecolor": "#222222", "elinewidth": 1.2, "capsize": 3})
+    for yi, r in zip(y, rows):
+        ax.text(r[3] + 0.0012, yi, f"{r[1]:.4f}", va="center", fontsize=9.5)
+    ax.set_yticks(y)
+    ax.set_yticklabels([r[0] for r in rows])
+    ax.set_xlabel("Recall@10 (bars: 95% intervals over citation chains)")
+    ax.set_xlim(0, 0.105)
+    ax.grid(axis="y", visible=False)
+    ax.set_title("Averaging beats attention in both embedding spaces,\n"
+                 "and co-citation counts beat both", loc="left")
+    fig.text(0.01, -0.03, "Offline evaluation, 20,000 test users, 253,703 papers ranked. "
+             "Source: scripts/eval/evaluate.py", fontsize=8, color="#666666")
     fig.tight_layout()
     fig.savefig(f"{OUT_DIR}/main_eval.png", bbox_inches="tight")
     plt.close(fig)
@@ -254,45 +253,37 @@ def fig_main_eval():
 
 
 # =============================================================================
-# 5. HISTORY-LENGTH GAP  (Experiment 5 — the reversal)
-#    Per-bucket Recall@10 from eval_by_histlen.py, 4,000 test users.
-#    The naive "attention is starved" story predicts the gap NARROWS with length.
-#    It widens: gap_R = -0.0049 (len 3), -0.0053 (len 4), -0.0104 (len 5).
+# 5. HISTORY-LENGTH GAP  (Experiment 5, corrected)
+#    eval_by_histlen.py, 20,000 test users. The change in the gap from length 3 to 5
+#    is +0.0001 [-0.0057, +0.0056]. An earlier 4,000-user run looked like widening.
 # =============================================================================
 def fig_histlen_gap():
-    lengths  = [3, 4, 5]
-    meanpool = [0.0174, 0.0214, 0.0224]   # rises monotonically with more papers
-    model    = [0.0125, 0.0160, 0.0120]   # does not keep up
-    gaps     = [m - p for m, p in zip(model, meanpool)]  # -0.0049, -0.0054, -0.0104
+    lengths = [3, 4, 5]
+    series = [  # label, colour, offset, [(gap, low, high) per length]
+        ("Original embeddings", "#666666", -0.05,
+         [(-0.0086, -0.0127, -0.0049), (-0.0066, -0.0110, -0.0024), (-0.0085, -0.0127, -0.0041)]),
+        ("Co-trained embeddings", C_TOWER, 0.05,
+         [(-0.0086, -0.0138, -0.0033), (-0.0144, -0.0198, -0.0092), (-0.0141, -0.0200, -0.0081)]),
+    ]
 
-    fig, ax = plt.subplots(figsize=(8, 4.8))
-
-    # shaded deficit between the two curves
-    ax.fill_between(lengths, model, meanpool, color="#e8b4bb", alpha=0.45,
-                    label="Attention's deficit")
-    ax.plot(lengths, meanpool, "o-", color=C_MPOOL, lw=2.4, ms=8,
-            label="Mean-pool (no parameters)")
-    ax.plot(lengths, model, "s-", color=C_TOWER, lw=2.4, ms=8,
-            label="Self-attention model")
-
-    # annotate the widening gap at each length
-    for L, m, p, g in zip(lengths, model, meanpool, gaps):
-        ax.annotate(f"{g:+.4f}", xy=(L, (m + p) / 2), xytext=(8, 0),
-                    textcoords="offset points", va="center", fontsize=9,
-                    color=C_TOWER)
-
+    fig, ax = plt.subplots(figsize=(8, 4.4))
+    ax.axhline(0, color="#444444", lw=1.2)
+    ax.text(5.28, 0.0004, "no gap", fontsize=9, color="#444444", ha="right")
+    for label, colour, dx, points in series:
+        gap, low, high = (np.array(v) for v in zip(*points))
+        ax.errorbar(np.array(lengths) + dx, gap, yerr=[gap - low, high - gap], fmt="o",
+                    color=colour, ms=7, capsize=4, lw=1.8, label=label)
     ax.set_xticks(lengths)
+    ax.set_xlim(2.7, 5.3)
+    ax.set_ylim(-0.022, 0.003)
     ax.set_xlabel("User history length (papers)")
-    ax.set_ylabel("Recall@10")
-    ax.set_title("Attention's deficit WIDENS with history length\n"
-                 "(the opposite of the 'attention is starved' prediction)")
-    ax.set_ylim(0, 0.026)
-    ax.legend(loc="upper left", fontsize=9)
-
-    fig.text(0.5, -0.02,
-             "Source: eval_by_histlen.py, 4,000 test users. Mean-pool improves "
-             "monotonically; the model does not keep up.",
-             ha="center", fontsize=8, color="#666666")
+    ax.set_ylabel("Recall@10 gap (attention minus mean-pool)")
+    ax.set_title("Attention trails averaging at every length,\n"
+                 "with no clear trend as histories grow", loc="left")
+    ax.legend(loc="lower left", fontsize=9)
+    fig.text(0.01, -0.05, "Source: eval_by_histlen.py, 20,000 test users, 95% intervals. Change from length 3 to 5:\n"
+             "original +0.0001 [-0.0057, +0.0056], co-trained -0.0055 [-0.0133, +0.0024].",
+             fontsize=8, color="#666666")
     fig.tight_layout()
     fig.savefig(f"{OUT_DIR}/histlen_gap.png", bbox_inches="tight")
     plt.close(fig)
