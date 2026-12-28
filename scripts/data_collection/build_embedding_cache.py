@@ -1,23 +1,29 @@
-import torch
-import pandas as pd
-from tqdm import tqdm
-from transformers import AutoModel, AutoTokenizer
+import os
+import sys
 
-from scripts.models.two_tower import PaperEncoder  # adjust import path if needed on Kaggle
+import pandas as pd
+import torch
+from tqdm import tqdm
+from transformers import AutoTokenizer
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, REPO_ROOT)
+
+from scripts.models.two_tower import PaperEncoder  # noqa: E402
 
 
 def load_trained_paper_encoder(ckpt_path, model_name, device, output_dim=256):
     """
-    BUGFIX. The original __main__ built PaperEncoder and encoded the corpus immediately,
-    never calling load_state_dict. PaperEncoder.__init__ creates
-    `self.projection = nn.Linear(768, output_dim)` with RANDOM init, so the whole cache was
-    a random linear map of frozen SciBERT. The trained projection was sitting unused in the
-    two-tower checkpoint the entire time.
+    Load a PaperEncoder's saved projection instead of silently using a fresh random one.
 
-    This pulls the `paper_encoder.*` sub-state-dict out of the two-tower checkpoint and
-    loads it, so the projection that encodes the corpus is the one that was actually trained.
-    The BERT backbone is frozen and identical either way; the only thing that changes is the
-    768->256 projection weight/bias.
+    The original run never called load_state_dict, so the 768->256 projection behind
+    embedding_cache.pt was random and was never saved. Loading from a checkpoint makes a
+    rebuild repeatable.
+
+    Loading alone does not make the projection TRAINED. The one in two_tower_model_best.pt is
+    statistically indistinguishable from random init (ABLATION.md, provenance audit). The
+    genuinely trained projections come from Experiments 7-8 and are applied by
+    build_matrix_from_projection.py and build_cotrained_matrix.py.
     """
     enc = PaperEncoder(model_name=model_name, output_dim=output_dim)
 
@@ -27,11 +33,10 @@ def load_trained_paper_encoder(ckpt_path, model_name, device, output_dim=256):
     if not sub:
         raise RuntimeError(f"no '{prefix}*' keys in {ckpt_path}")
 
-    # refuse to encode with a random projection -- that is the bug this function exists to fix
     assert "projection.weight" in sub and "projection.bias" in sub, \
-        "checkpoint has no trained projection -- refusing to encode with a random one"
+        "checkpoint has no projection -- refusing to encode with a fresh random one"
     enc.load_state_dict(sub, strict=True)   # strict: raises rather than silently half-loading
-    print(f"loaded trained paper_encoder from {ckpt_path} "
+    print(f"loaded paper_encoder from {ckpt_path} "
           f"({len(sub)} tensors, projection {tuple(sub['projection.weight'].shape)})")
 
     enc.to(device).eval()
@@ -85,7 +90,7 @@ if __name__ == "__main__":
     FULL_CORPUS_PATH = "/kaggle/input/your-dataset-name/cleaned_corpus.parquet"  # fix this path on Kaggle
     MODEL_NAME = "allenai/scibert_scivocab_uncased"
     BATCH_SIZE = 64
-    CKPT_PATH = "two_tower_model_best.pt"   # REQUIRED: holds the trained paper_encoder.projection
+    CKPT_PATH = "two_tower_model_best.pt"   # REQUIRED: holds paper_encoder.projection
 
     # Flip this to False once the test slice run looks clean
     TEST_MODE = True
@@ -107,9 +112,7 @@ if __name__ == "__main__":
 
     tokenizer = AutoTokenizer.from_pretrained(MODEL_NAME)
 
-    # BUGFIX: was `PaperEncoder(...)` with no load_state_dict, i.e. a random 768->256
-    # projection. Load the TRAINED paper_encoder weights instead. Backbone is frozen either
-    # way; tokenization and pooling below are unchanged.
+    # load a saved projection so the run is repeatable; see the function's docstring
     paper_encoder = load_trained_paper_encoder(CKPT_PATH, MODEL_NAME, device, output_dim=256)
 
     start_time = time.time()

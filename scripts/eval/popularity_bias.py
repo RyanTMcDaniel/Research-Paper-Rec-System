@@ -20,15 +20,19 @@ TORCH ONLY. Local, CPU. No faiss, no retraining.
 """
 
 import os
+import sys
 
 import numpy as np
 import pandas as pd
 import torch
-import torch.nn as nn
 import torch.nn.functional as F
 from collections import Counter
 
 REPO_ROOT   = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, REPO_ROOT)
+
+from scripts.models.encoders import UserHistoryEncoder  # noqa: E402
+
 BASE        = os.environ.get("RPR_DATA_DIR", os.path.join(REPO_ROOT, "data", "training_data"))
 HISTORIES   = os.path.join(BASE, "histories.parquet")
 CORPUS      = os.path.join(BASE, "cleaned_corpus.parquet")
@@ -40,25 +44,10 @@ K           = 10
 N_EVAL      = 2000
 
 
-class UserHistoryEncoder(nn.Module):
-    def __init__(self, embedding_dim=256, num_heads=2):
-        super().__init__()
-        self.attention = nn.MultiheadAttention(embed_dim=embedding_dim,
-                                               num_heads=num_heads, batch_first=True)
-        self.projection = nn.Linear(embedding_dim, embedding_dim)
-
-    def forward(self, h, m):
-        kpm = ~m.bool()
-        a, _ = self.attention(h, h, h, key_padding_mask=kpm)
-        mask = m.unsqueeze(-1).float()
-        pooled = (a * mask).sum(1) / torch.clamp(mask.sum(1), min=1e-9)
-        return F.normalize(self.projection(pooled), p=2, dim=-1), _
-
-
 def topk_idx(q, mat, k, exclude):
-    d = torch.cdist(q.unsqueeze(0), mat).squeeze(0)
-    d[list(exclude)] = float('inf')
-    return torch.topk(d, k, largest=False).indices.cpu().numpy()
+    d = mat @ q   # unit vectors: highest dot product == smallest L2 distance
+    d[list(exclude)] = -float('inf')
+    return torch.topk(d, k).indices.cpu().numpy()
 
 
 def main():

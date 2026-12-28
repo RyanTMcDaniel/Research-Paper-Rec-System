@@ -35,7 +35,7 @@ from evaluate import BASE, CORPUS, IDS_PATH  # noqa: E402  (reuse the existing p
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "retrieval"))
 from centroid_calc import get_cats  # noqa: E402  (reuse the EXACT category parser)
 
-SCRATCH   = "/private/tmp/claude-501/-Users-ryanmcdaniel/a7fd4cc6-2a49-4466-80b7-a29a78771a2e/scratchpad"
+SCRATCH   = os.environ.get("RPR_SCRATCH_DIR", os.path.join(BASE, "scratch"))
 OUT_PATH  = os.path.join(SCRATCH, "sample_768.pt")
 
 MODEL_NAME = "allenai/scibert_scivocab_uncased"   # same backbone as build_embedding_cache.py

@@ -5,7 +5,9 @@ Foundation + seed-paper method + category-selection method + convergence sweep,
 all on ONE fixed population so the two methods are directly comparable.
 
 DESIGN (locked):
-  - Option 1: single held-out positive (same axis as main eval).
+  - Option 1: single held-out target. NOT the main eval's target: each 5-paper
+    history is shuffled and its last paper is hidden, so this measures recovering
+    a missing paper from the same reading list, not predicting the next one.
   - Option A fixed population: length-FIXED_LEN users who ALSO have
     >= MIN_CATS distinct categories in their signal pool. Same users support
     the seed-paper sweep {1..FIXED_LEN-1} AND the category sweep {1..MIN_CATS}.
@@ -40,6 +42,7 @@ from evaluate import (
     EMBED_DIM,
     K,
 )
+from scripts.eval import retrieval as rt  # noqa: E402  (evaluate.py puts the repo root on sys.path)
 
 
 # =============================================================================
@@ -226,16 +229,15 @@ def _batched_eval(query_vecs, positives, excludes, matrix_t, paper_ids):
     Returns (recall@K list, ndcg@K list, recall@WIDE list), one entry per query.
     """
     U = query_vecs.shape[0]
-    # single big distance matrix: (U, N)
-    dists = torch.cdist(query_vecs, matrix_t)           # (U, N)
-
-    # apply per-row excludes
-    for i, ex in enumerate(excludes):
-        if ex:
-            dists[i, list(ex)] = float("inf")
-
-    # top-WIDE indices per row (covers both K and WIDE)
-    topw = torch.topk(dists, RECALL_WIDE, largest=False, dim=1).indices  # (U, WIDE)
+    # unit vectors: highest dot product == smallest L2 distance. Batched to bound memory.
+    tops = []
+    for s in range(0, U, 512):
+        scores = query_vecs[s:s + 512] @ matrix_t.T
+        for i, ex in enumerate(excludes[s:s + 512]):
+            if ex:
+                scores[i, list(ex)] = -float("inf")
+        tops.append(torch.topk(scores, RECALL_WIDE, dim=1).indices)   # covers both K and WIDE
+    topw = torch.cat(tops)                                            # (U, WIDE)
 
     rec_k, ndcg_k, rec_wide = [], [], []
     for i in range(U):
@@ -291,6 +293,16 @@ def run_sweep(users, id_to_idx, matrix_t, paper_ids, tower, centroids):
             out[name]["ndcg"][L] = nk
             out[name]["recall_wide"][L] = rw
     return out
+
+
+def _print_cis(out, users, metric="recall"):
+    """95% intervals that resample whole citation chains (users from one chain overlap)."""
+    chain = np.array([u["user_id"] for u in users])
+    print(f"\n95% CI, {metric}@{K}")
+    for m in out:
+        for L, vals in out[m][metric].items():
+            lo, hi = rt.cluster_ci(np.array(vals), chain)
+            print(f"  {m:<14} inputs={L}  {np.mean(vals):.4f}  [{lo:.4f}, {hi:.4f}]")
 
 
 def _print_table(out, metric, label=None, pop=None):
@@ -358,6 +370,7 @@ def main():
     _print_table(out, "recall", label=f"Recall@{K}", pop=pop)
     _print_table(out, "ndcg", label=f"NDCG@{K}", pop=pop)
     _print_table(out, "recall_wide", label=f"Recall@{RECALL_WIDE}", pop=pop)
+    _print_cis(out, users)
 
 
 if __name__ == "__main__":

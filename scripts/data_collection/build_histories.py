@@ -30,7 +30,10 @@ Splitting
 ---------
 Assigned at the CHAIN level (not example level) to prevent overlapping
 windows from the same chain leaking across train/val/test.  Split boundary
-is temporal by chain_year.  Chains without a resolvable year go to train.
+is temporal by chain_year: the citing paper's year, or the median year of a
+coupling chain.  It is NOT the target paper's own year, so an individual
+train target can be newer than the cutoff.  The boundary years (2021, 2022)
+appear on both sides.  Chains without a resolvable year go to train.
 
 Output: data/training_data/histories.parquet
 ----------------------------------------------
@@ -42,7 +45,7 @@ Columns:
   split                                  — train / val / test
 
 Negatives are NOT pre-sampled here.  Sample them in the PyTorch DataLoader
-(random or hard-negative from FAISS) so they stay fresh across epochs.
+(random, or semi-hard within the batch) so they stay fresh across epochs.
 """
 
 import json
@@ -88,6 +91,8 @@ def _parse_primary_field(s2_fields):
         return None
     if isinstance(s2_fields, float):  # NaN from pandas
         return None
+    if hasattr(s2_fields, "tolist"):  # pandas returns parquet list columns as numpy arrays
+        s2_fields = s2_fields.tolist()
     if isinstance(s2_fields, str):
         try:
             s2_fields = json.loads(s2_fields)
@@ -243,6 +248,13 @@ def assign_splits(examples, train_frac, val_frac):
 # Main
 # ---------------------------------------------------------------------------
 
+def check_not_all_null(table, columns):
+    """Fail at write time if a generated column is entirely null."""
+    for name in columns:
+        if len(table) and table[name].null_count == len(table):
+            raise ValueError(f"column '{name}' is 100% null -- refusing to write {OUTPUT_PATH}")
+
+
 def main():
     os.makedirs(OUTPUT_DIR, exist_ok=True)
 
@@ -362,6 +374,7 @@ def main():
         schema=schema,
     )
 
+    check_not_all_null(table, ["chain_year", "positive_year", "positive_primary_field"])
     pq.write_table(table, OUTPUT_PATH)
     print(f"Saved {len(all_examples):,} examples to {OUTPUT_PATH}")
     print(f"\nQuick load:")

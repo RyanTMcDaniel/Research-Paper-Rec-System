@@ -210,7 +210,7 @@ def main():
 
     print("\nHow to read this: if gap_R climbs toward 0 (or turns positive) from Q1 to Q4 "
           f"in table [2],\ndiversity -- not length -- is what attention needs. If the gap is flat "
-          "across quartiles,\ndispersion isn't the explanation and the deficit is architectural.")
+          "across quartiles,\ndispersion isn't the explanation.")
     print("\nBUT read the CIs first. Recall@10 is ~1-2% here, so a bucket holds only a handful of\n"
           "actual hits. Any gap whose 95% CI straddles 0 (no '*') is noise -- do not read a trend\n"
           "into a row of overlapping intervals.\n")

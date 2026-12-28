@@ -7,7 +7,7 @@ naturally-dispersed histories; this one MANUFACTURES dispersion, holding everyth
 else fixed. Mean-pool has no way to ignore a junk paper -- it drags the centroid.
 Attention, in principle, can down-weight it. If the model can't beat mean-pool even
 here -- on histories we deliberately sabotaged -- then the attention layer is not
-learning to gate, and the deficit is architectural rather than a data artifact.
+learning to gate, which would point at the model rather than the data.
 
 Design:
   * Start from test users whose history is topically HOMOGENEOUS (every history

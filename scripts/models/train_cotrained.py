@@ -16,8 +16,9 @@ SINGLE-GEOMETRY (this is the whole point, vs the prior decoupled experiment):
   anchor   = user_tower(that)                                     -- unit-norm fingerprint
   positive = proj(paper_768[pos])   (raw)                         -- no pre-loss normalization
   negative = proj(paper_768[neg])   (raw), chosen in-batch semi-hard
-Query and index therefore live in one co-trained geometry by construction; at eval the index is
-proj(all papers) and the query is user_tower(normalize(proj(history))) -- consistent.
+The query is built the same way in training and eval. One mismatch remains: the loss compares the
+unit-norm anchor with RAW projected papers (norm ~1.9), while eval normalizes the index too. Its
+effect has not been measured; doing so needs a retrain.
 
 Objective reproduced exactly from two_tower.py:
   F.triplet_margin_loss(anchor, positive, negative, margin=0.2, p=2, reduction='none').mean()
@@ -47,7 +48,7 @@ from torch.utils.data import Dataset, DataLoader
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, REPO_ROOT)
 
-from scripts.eval.evaluate import UserHistoryEncoder      # normalized (eval) architecture # noqa: E402
+from scripts.models.encoders import UserHistoryEncoder  # noqa: E402
 from scripts.models.two_tower import collate_cached        # per-batch padding + mask # noqa: E402
 
 BASE       = os.environ.get("RPR_DATA_DIR", os.path.join(REPO_ROOT, "data", "training_data"))
