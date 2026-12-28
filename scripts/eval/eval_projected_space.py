@@ -22,14 +22,19 @@ TORCH ONLY. No faiss. No retraining.
 """
 
 import os
+import sys
 
 import numpy as np
 import pandas as pd
 import torch
-import torch.nn as nn
 import torch.nn.functional as F
 
 REPO_ROOT   = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, REPO_ROOT)
+
+from scripts.eval import retrieval as rt  # noqa: E402
+from scripts.models.encoders import UserHistoryEncoder  # noqa: E402
+
 BASE        = os.environ.get("RPR_DATA_DIR", os.path.join(REPO_ROOT, "data", "training_data"))
 HISTORIES   = os.path.join(BASE, "histories.parquet")
 MATRIX_PATH = os.path.join(BASE, "paper_matrix.npy")
@@ -38,21 +43,6 @@ CKPT_PATH   = os.path.join(REPO_ROOT, "scripts", "models", "user_history_encoder
 EMBED_DIM   = 256
 K           = 10
 N_EVAL      = 3000
-
-
-class UserHistoryEncoder(nn.Module):
-    def __init__(self, embedding_dim=256, num_heads=2):
-        super().__init__()
-        self.attention = nn.MultiheadAttention(embed_dim=embedding_dim,
-                                               num_heads=num_heads, batch_first=True)
-        self.projection = nn.Linear(embedding_dim, embedding_dim)
-
-    def forward(self, h, m):
-        kpm = ~m.bool()
-        a, _ = self.attention(h, h, h, key_padding_mask=kpm)
-        mask = m.unsqueeze(-1).float()
-        pooled = (a * mask).sum(1) / torch.clamp(mask.sum(1), min=1e-9)
-        return F.normalize(self.projection(pooled), p=2, dim=-1), _
 
 
 def recall_at_k(ranked, rel, k=10):
@@ -65,9 +55,9 @@ def ndcg_at_k(ranked, rel, k=10):
     return 1.0 / np.log2(topk.index(rel) + 2)
 
 def topk(q, mat, paper_ids, k, exclude):
-    d = torch.cdist(q.unsqueeze(0), mat).squeeze(0)
-    d[list(exclude)] = float('inf')
-    idx = torch.topk(d, k, largest=False).indices.cpu().numpy()
+    d = mat @ q   # unit vectors: highest dot product == smallest L2 distance
+    d[list(exclude)] = -float('inf')
+    idx = torch.topk(d, k).indices.cpu().numpy()
     return [paper_ids[i] for i in idx]
 
 
@@ -131,7 +121,9 @@ def main():
     print(f"{'config':<14} {'Recall@10':>10} {'NDCG@10':>10}")
     print("-" * 36)
     for m in ['model_proj', 'model_raw', 'meanpool']:
-        print(f"{m:<14} {np.mean(scores[m]['r']):>10.4f} {np.mean(scores[m]['n']):>10.4f}")
+        lo, hi = rt.cluster_ci(np.array(scores[m]['r']), test['chain_id'].to_numpy())
+        print(f"{m:<14} {np.mean(scores[m]['r']):>10.4f} {np.mean(scores[m]['n']):>10.4f}"
+              f"   Recall 95% CI [{lo:.4f}, {hi:.4f}]")
 
     mp_proj = np.mean(scores['model_proj']['r'])
     mp_raw  = np.mean(scores['model_raw']['r'])

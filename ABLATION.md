@@ -1,25 +1,28 @@
 # Why the Attention Model Loses to Mean-Pool
 
-**Result.** The self-attention user-history encoder scores Recall@10 = 0.0140
-against a mean-pool baseline's 0.0225. A no-parameter baseline beats the
-learned model.
+**Result.** On 20,000 test users drawn from 5,961 citation chains, the self-attention
+user-history encoder scores Recall@10 = 0.0134 (95% interval 0.0117 to 0.0151). A
+no-parameter mean-pool baseline scores 0.0213 (0.0192 to 0.0234). The baseline wins by
+0.0079 (0.0055 to 0.0103). Co-training both towers raises the model to 0.0310, and
+mean-pool in the same space rises to 0.0432, so the baseline still wins.
 
-**Conclusion.** This is not a bug. On 3-to-5 paper histories, a learned
-attention + projection encoder is genuinely worse than averaging raw
-embeddings. Mean-pooling is the correct inductive bias for short sequences,
-where a simple centroid is a strong, stable estimator and the learned machinery
-adds variance without adding signal.
+**Conclusion.** The loss is real and is not explained by any bug tested here. I do not have
+a proven cause. The leading explanation is the data: histories are short, synthetic and
+topically tight, so a plain average is already close to the best estimate and a learned
+weighting mostly adds variance.
 
-Every more flattering explanation was tested and ruled out. What follows is the
-trail.
+**The benchmark favours citation signal.** The histories are built from citation links, so counting
+which papers appear together in the training chains scores 0.0896. That says more about the
+synthetic data than about the models. See [Co-citation](#a-check-on-the-data-co-citation).
 
-**Update (later session).** The headline 0.0140 was measured with the paper tower
-random-init (see [Provenance](#provenance)) — a crippled configuration. Training the
-paper tower changes the number: co-training both towers reaches **0.0315**
-(Experiment 8), the architecture's real ceiling here. The conclusion below is
-unchanged — the model still loses, because mean-pool rises to 0.0410 in that same
-trained space — but where this document implies 0.0140 is *the model's* number, read
-it as the number for *one untrained tower*. Experiments 7–8 close that hole.
+**Two corrections to earlier versions of this document.** Experiment 5 used to be called the
+sharpest result, showing that the gap widens with history length. On 20,000 users it does
+not. And the training negatives used to be described as hard negatives. They were random.
+Both corrections are explained where they apply.
+
+**Sample sizes.** Numbers marked 20,000 users come from the current scripts with intervals
+from a bootstrap over citation chains. Smaller samples (2,000 to 10,000 users) are kept where
+an experiment was not rerun larger, and each table says which it is.
 
 **Jump to an experiment:**
 
@@ -27,12 +30,12 @@ it as the number for *one untrained tower*. Experiments 7–8 close that hole.
 2. [Did attention collapse into mean-pool?](#experiment-2-did-attention-collapse-into-mean-pool) — attention-weight distribution
 3. [Is the projection layer the culprit?](#experiment-3-is-the-projection-layer-the-culprit) — component ablation
 4. [Is the eval searching the wrong space?](#experiment-4-is-the-eval-searching-the-wrong-space) — projected-space retrieval
-5. [**Length-stratified: the gap widens, not narrows**](#experiment-5-length-stratified-evaluation) — the sharpest result
-6. [Does it replicate in cold start?](#experiment-6-does-it-replicate-in-cold-start) — third confirmation
+5. [Does history length matter?](#experiment-5-length-stratified-evaluation) — no evidence that it does (corrected)
+6. [Does it replicate in cold start?](#experiment-6-does-it-replicate-in-cold-start) — same pattern
 7. [Is the paper tower the culprit? — train it](#experiment-7-is-the-paper-tower-the-culprit--train-it) — the untrained projection
 8. [**Co-train both towers**](#experiment-8-co-train-both-towers) — the fix the chain implies, and the gap holds
 
-Also: [the category arm](#the-category-arm-and-why-its-reported-separately) · [overfitting](#overfitting) · [artifact-provenance note](#a-note-on-artifact-provenance)
+Also: [co-citation check](#a-check-on-the-data-co-citation) · [dispersion and contaminated histories](#two-smaller-probes) · [the category arm](#the-category-arm-and-why-its-reported-separately) · [overfitting](#overfitting) · [artifact-provenance note](#a-note-on-artifact-provenance)
 
 ---
 
@@ -55,8 +58,8 @@ experiments). Three training runs in total.
 That checkpoint is what the Experiment 1–6 scripts in `scripts/eval/` load, and
 it remains the query encoder for Experiment 7. Experiment 8's `eval_cotrained.py`
 instead loads the co-trained user tower `user_tower_cotrained.pt`. It came from the
-normalized + chain-guarded-hard-negative run: 4 epochs, early stopping fired.
-`results/legacy/` holds two earlier random-negative runs, which are superseded and
+normalized + chain-guarded run (random in-batch negatives): 4 epochs, early stopping fired.
+`results/legacy/` holds two earlier unguarded runs, which are superseded and
 produced nothing in this document. If you are reading a training curve from one of
 those, you are reading the wrong model.
 
@@ -73,10 +76,10 @@ is random-init. A later session re-encoded the full corpus to raw 768-d
 anisotropy signature) and ran Experiments 7–8 to close exactly this hole.
 
 The checkpoint is single; the evaluation samples are not. Each script draws its
-own different-sized random subsample of the test set — `evaluate.py` 2,000 users,
+own different-sized random subsample of the test set — `evaluate.py` 20,000 users,
 `diag_ablation.py` and `diag_trained_vs_rand.py` 3,000, `cold_start_eval.py`
-10,000 — so the same model-vs-mean-pool comparison appears as 0.0140 / 0.0225 in
-the main benchmark (the headline above) and 0.0143 / 0.0210 in the ablation
+10,000 — so the same model-vs-mean-pool comparison appears as 0.0134 / 0.0213 in
+the main benchmark, 0.0140 / 0.0225 in the original 2,000-user run of it, and 0.0143 / 0.0210 in the ablation
 experiments. That is sampling variation, not disagreement: the finding is
 invariant to it, mean-pool winning by a wide margin at every sample size. Each
 results table below names the script and sample size it came from.
@@ -117,8 +120,7 @@ wanted them to be true:
    vectors live in different geometries, so retrieval is meaningless and the
    number is an artifact.
 
-Each of these is a bug with a fix. "Attention is the wrong inductive bias for
-this sequence length" is not. I ran them in that order deliberately: I did not
+Each of these is a bug with a fix. "The design is a poor match for this data" is not. I ran them in that order deliberately: I did not
 want to accept the expensive conclusion until the cheap ones were dead.
 
 ---
@@ -156,13 +158,10 @@ over test histories and compares their distribution to uniform.
 **Verdict.** Eliminated, and this is where the investigation stopped being about
 finding a bug.
 
-Attention is making real choices. It looks at a user's history, decides some
-papers matter more than others, and acts on that. And the model that does this
-performs worse than the model that refuses to choose at all. The selections
-aren't absent, they aren't collapsed, they aren't noise. They are confident,
-non-uniform, and actively harmful. Whatever the model learned to prioritize is
-worse than treating every paper equally, which puts the failure in the selection
-itself rather than in the machinery producing it.
+Attention is making real choices, and the model that makes them still scores below the one
+that weights every paper equally. This shows that the model is not secretly a mean-pool. It
+does not show that the choices themselves cause the loss, because the user tower also applies
+a learned projection that mean-pool skips.
 
 ---
 
@@ -199,10 +198,9 @@ through the projection it was trained alongside. These aren't independent module
 to mix and match. They're one learned function with an internal interface, and
 the ablation cuts that interface.
 
-That makes the result a stronger indictment, not a weaker one. If the projection
-had been broken, I'd have a bug and a fix. Instead the learned pipeline is
-internally coherent, every piece doing exactly what it was trained to do, every
-piece necessary to the other, and the coherent whole still loses to an average.
+So this experiment cannot say which component is worse than its replacement. Doing that
+would need a separately trained model for each variant. It only rules out the simple fix of
+deleting the projection.
 Within the user tower, there is no component to blame. But this experiment tested
 only the user side. It never tested the *paper* tower — whose 768→256 projection, the
 Provenance note reveals, was never trained. Experiment 7 trains it and Experiment 8
@@ -251,46 +249,35 @@ wrong space" was the right question — it just has a richer answer than one num
 
 ## Experiment 5: length-stratified evaluation
 
-The bug explanations are gone. What survives is a hypothesis about the
-architecture itself, and it makes a testable prediction.
-
 **Hypothesis.** If attention underperforms because short sequences don't give it
-enough to work with, the gap should *narrow* as histories get longer. More
-papers, more structure to attend over, more room for a learned weighting to beat
-a flat average.
+enough to work with, the gap should *narrow* as histories get longer.
 
 **Script.** `scripts/eval/eval_by_histlen.py` buckets test users by history
-length (3, 4, 5) and computes the model-versus-mean-pool gap in each bucket.
+length (3, 4, 5) and computes the model-versus-mean-pool gap in each bucket, with an
+interval on the change in the gap from length 3 to length 5.
 
-**Result.** The gap widens. Roughly -0.005 at length 3, roughly -0.010 at
-length 5. Mean-pool improves monotonically with more papers. The model does not
-keep up.
+**Result.** No evidence that length matters.
 
-**Verdict.** The surviving hypothesis is confirmed, but in the opposite direction
-from the naive prediction, and the reversal is the whole finding.
+| History length | Attention R@10 | Mean-pool R@10 | Gap |
+|---|---|---|---|
+| 3 | 0.0127 | 0.0213 | −0.0086 |
+| 4 | 0.0144 | 0.0210 | −0.0066 |
+| 5 | 0.0129 | 0.0214 | −0.0085 |
 
-The intuitive story is that attention is *starved*: give it more sequence and it
-starts earning its parameters, and somewhere past length 5 or 10 it overtakes the
-average. If that were true the gap would shrink as histories grow. It does the
-reverse. Every additional paper in a user's history makes mean-pool better and
-makes the model relatively worse. The extra paper is extra signal, and a plain
-average absorbs it cleanly while the learned weighting spends it.
+<sub>Source: `scripts/eval/eval_by_histlen.py`, 20,000 test users.</sub>
 
-That reframes the failure. Attention isn't underfed, it's destructive. It takes
-information a simple centroid would have used and misweights or discards it, and
-it does so *more* the more information you give it.
+The gap changes by +0.0001 from length 3 to length 5, with a 95% interval of −0.0057 to
++0.0056. In the co-trained space the change is −0.0055, interval −0.0133 to +0.0024. Neither
+separates widening, narrowing and no change.
 
-It makes sense once you look at what these histories are. They're co-citation
-windows: papers cited together, which makes them topically tight by construction.
-There is no signal-versus-noise separation for attention to discover, because
-every paper in the history is relevant. In that regime the mean is not a lazy
-approximation of the right answer, it *is* the right answer, and it's a
-low-variance estimator of it. Attention introduces a learned weighting over items
-that should be weighted equally, which can only add variance. The more items you
-hand it, the more chances it has to get that weighting wrong, and the wider the
-gap grows.
+**Correction.** The original version of this experiment used 4,000 users, found gaps of about
+−0.005 at length 3 and −0.010 at length 5, and concluded that attention was "destructive, not
+underfed" and got worse with more input. I called it the sharpest result in the project. The
+interval on that 4,000-user change is −0.0190 to +0.0075, which includes zero, and I had not
+computed it. The pattern was noise.
 
-Which is exactly what the stratification shows.
+**Verdict.** The gap itself is solid at every length. Its cause is still open. Lengths 3 to 5
+are also too narrow a range to say anything about 20-paper or 50-paper histories.
 
 ---
 
@@ -298,8 +285,8 @@ Which is exactly what the stratification shows.
 
 There's a circularity here and it needs stating before someone else states it. These
 histories are co-citation windows: papers cited together in the same reference list.
-That makes them topically tight by construction. And the explanation I just gave for
-why mean-pool wins is that the histories are topically tight, so a centroid is the
+That makes them topically tight by construction. And my leading explanation for
+why mean-pool wins is that the histories are topically tight, so a centroid is close to the
 right estimator. Which raises the fair question of whether I built a dataset where
 mean-pool was guaranteed to win and then went and discovered that mean-pool wins.
 
@@ -308,23 +295,23 @@ find structure inside a sequence, and specifically to separate the parts that ma
 from the parts that don't. My data generator produces sequences with no such
 separation to find. Every paper in a co-citation window is on-topic, because that's
 what a co-citation window is. So the model was handed a sequence with nothing to
-filter and asked to filter it, and it did the only thing available to it: invented a
-weighting where none was warranted. That adds variance and nothing else, which is
-exactly what the length stratification shows.
+filter and asked to filter it, and any weighting it learned could only
+add variance. That is a hypothesis consistent with the results, not something these
+experiments isolate.
 
 Real reading histories are not like this. People read a paper because a colleague
 sent it, because they were reviewing it, because they needed one method from it,
 because it was 2am. Those are incidental, and down-weighting incidental items is the
 job attention was built for. My histories contain none, so attention was never
 actually given that job. Testing it properly would need either real interaction data
-or synthetic histories with noise papers deliberately injected. I have neither.
+or a model trained on synthetic histories with noise papers injected. A quick probe of the
+second idea is in [Two smaller probes](#two-smaller-probes), and it is inconclusive.
 
-So the honest scope: I did not disprove attention. I disproved attention on this
-data, and the construction of the data is part of why. What survives without
-qualification is everything the eight experiments established about *this system* — that
+So the honest scope: I did not disprove attention. This attention model lost on this
+data, and the construction of the data may be part of why. What survives is
+everything the eight experiments established about *this system* — that
 training worked, that attention didn't collapse, that the projection isn't broken,
-that the space isn't mismatched, and that the failure gets worse rather than better
-with more input. What doesn't survive is the general sentence. Not "attention loses
+and that the space isn't mismatched. What doesn't survive is the general sentence. Not "attention loses
 to mean-pool on short histories," but "attention loses to mean-pool on short
 homogeneous histories, and mine were homogeneous by construction." That's a smaller
 claim. It's also the one I can actually defend.
@@ -350,42 +337,36 @@ floor. Fixed population, both methods evaluated on the same users.
 <sub>Source: `scripts/eval/cold_start_eval.py`, 10,000 users (fixed cold-start population).</sub>
 
 Mean-pool beats the tower by roughly 2x at every input level, on Recall@10,
-NDCG@10, and Recall@100. Both improve monotonically with more seed papers. The
-gap stays roughly constant. The tower never catches up.
+NDCG@10, and Recall@100. Both improve with more seed papers, apart from a flat step for the tower from 3 to 4 inputs on Recall@10. The
+gap stays roughly constant. The tower never catches up. At 4 inputs the 95% intervals are
+0.0190 to 0.0248 for mean-pool and 0.0100 to 0.0145 for the tower.
+
+The target is different from the main benchmark. Each 5-paper history is shuffled and one of
+its papers is hidden, so this measures recovering a missing paper from a reading list, not
+predicting the next one.
 
 **The sharper version.** On Recall@10 the trained tower never beats the
 popularity floor at any input level: 0.0084, 0.0095, 0.0125, 0.0122 against a
 floor of 0.0125 — below at 1, 2, and 4 inputs, a tie at 3. On Recall@100 it
-clears the floor from 2 inputs onward but loses at 1 (0.0384 vs 0.0391). A
-system reading the user's own chosen papers performs at or below one that
-recommends the same most-cited list to everyone. Seed-paper mean-pool is the
+clears the floor from 2 inputs onward but loses at 1 (0.0384 vs 0.0391). On Recall@10 the
+tower is statistically indistinguishable from recommending the same most-cited list to everyone. Seed-paper mean-pool is the
 only method that clears the floor at every input level, at roughly 1.4 to 2x
 over it.
 
-That is the central inductive-bias finding at its most extreme: in the
-shortest-sequence regime, the learned encoder isn't merely worse than an average,
-it's no better than not looking at the user at all.
-
-**Verdict.** The finding replicates where sequences are maximally short. Third
-independent confirmation of one thesis (main eval, length stratification, cold
-start).
+**Verdict.** The same ordering holds in cold start. This is a consistency check rather than
+independent evidence, because it reuses the same checkpoint, corpus and test chains.
 
 **Methodology note.** A preliminary run on 2,000 users appeared to show two
 structural effects: a dip in the tower's performance at 4 inputs, and convergence
 between the curves at 3. Both looked like findings. Both were noise. Re-running at
-10,000 users erased them, leaving a cleanly monotonic tower and two curves still
-rising through 4 inputs.
-
-I caught that by increasing n, not by staring at the curve and deciding whether I
-believed it. That's why the note is here. The numbers elsewhere in this document
-survived being re-run at a larger sample, and I don't publish the first structure
-I see.
+10,000 users erased them. I did not apply the same discipline to Experiment 5 until later, and
+that is the one that turned out to be wrong.
 
 ---
 
 ## Experiment 7: is the paper tower the culprit? — train it
 
-The four bug explanations died and Experiment 5 pinned the architecture. But the
+The four bug explanations died. But the
 Provenance note surfaces a fifth suspect the original six never tested: the paper
 tower's 768→256 projection was never trained. Every number to this point was measured
 against a *random* linear map of SciBERT. Before "the design is what's wrong" can
@@ -438,9 +419,10 @@ SciBERT is never instantiated — the tower consumes precomputed 768-d vectors, 
 is frozen by construction. Negatives are **in-batch semi-hard (a FAISS-free
 approximation of full-corpus hard mining)** at batch 512; the random in-batch negatives
 the project started with make the task trivially easy and the training loss
-eval-worthless. Single geometry throughout: the user tower's history input is
-`normalize(proj(history_768))`, the exact transform eval applies, so query and index are
-the same space by construction. `build_cotrained_matrix.py` builds the index;
+eval-worthless. The user tower's history input is `normalize(proj(history_768))`, the same
+transform eval applies. One mismatch remains: the loss compares the user vector with projected
+papers that are *not* normalized (norm about 1.9), while eval normalizes them. Its effect is
+unmeasured, because measuring it needs a retrain. `build_cotrained_matrix.py` builds the index;
 `eval_cotrained.py` runs the full 253,703-paper eval on the same 2,000 users.
 
 **Result.**
@@ -453,27 +435,71 @@ the same space by construction. `build_cotrained_matrix.py` builds the index;
 
 <sub>Source: `scripts/eval/eval_cotrained.py`, 2,000 test users (seed 42), full-index retrieval.</sub>
 
-**Verdict.** Co-training more than doubled the model — Recall@10 0.0140 → 0.0315
-(+125%), NDCG 0.0074 → 0.0154 — and cleanly removed the geometry confound from
-Experiment 7. And it still lost. The same co-trained space that lifted the model lifted
-mean-pool just as much, 0.0225 → 0.0410, so the gap held essentially flat: −0.0085 →
-−0.0095. The model closed the *ratio* to mean-pool from 0.62 to 0.77 but never overtook
-it.
+On 20,000 users (`scripts/eval/evaluate.py --cotrained`):
 
-This is the result that closes the chain. It removes the last two confounds at once.
-Query–index misalignment is not the cause: co-training fixed it and the gap didn't move.
-The untrained paper tower is not the cause of the *gap*: training it doubled *both*
-methods, because a better paper space helps the average exactly as much as it helps the
-model. What is left is precisely Experiment 5's finding, now with every representational
-and geometric confound eliminated. At histories of ~4 papers (max 5), there is almost no
-sequential or relational structure for attention to exploit over a mean; mean-pool is
-the correct inductive bias at this length, and the bottleneck is the user-side task, not
-the representation or the geometry.
+| Configuration | model R@10 | mean-pool R@10 | gap |
+|---|---|---|---|
+| random paper projection | 0.0134 [0.0117, 0.0151] | 0.0213 [0.0192, 0.0234] | −0.0079 [−0.0103, −0.0055] |
+| co-trained | 0.0310 [0.0283, 0.0336] | 0.0432 [0.0399, 0.0462] | −0.0122 [−0.0156, −0.0090] |
+
+The larger sample matters here. On 2,000 users the co-trained gap has an interval of −0.0196 to
++0.0010, so that run alone could not show that the co-trained model loses.
+
+**Verdict.** Co-training more than doubled the model — Recall@10 0.0134 → 0.0310
+(2.3x) on 20,000 users — and removed most of the geometry confound from
+Experiment 7. And it still lost. The same co-trained space that lifted the model lifted
+mean-pool too, 0.0213 → 0.0432. The model went from 63% of mean-pool's recall to 72% and never
+overtook it.
+
+So neither the untrained paper tower nor the query-index misalignment explains the whole gap:
+fixing both still leaves the average ahead. What remains is the user side, on histories of 3 to
+5 closely related papers. The data construction is the leading suspect. These experiments do not
+prove it.
 
 The scope caveat from Experiment 5 stands and matters more here, not less: this is
-short, homogeneous, co-citation histories. "Co-training doesn't beat mean-pool at
-4-paper histories" is the defensible claim. "Attention never helps recommendation" is
+short, homogeneous, co-citation histories. "Co-training doesn't beat mean-pool on
+these histories" is the defensible claim. "Attention never helps recommendation" is
 not, and Experiment 8 is not evidence for it.
+
+---
+
+## A check on the data: co-citation
+
+**Script.** `scripts/eval/evaluate.py`, co-citation rows. For each user, score every paper by how
+often it was cited alongside the history papers in *training* chains. No embeddings and no
+learned parameters.
+
+| Method | Recall@10 | NDCG@10 |
+|---|---|---|
+| Co-citation, all training chains | 0.0896 [0.0847, 0.0942] | 0.0475 |
+| Co-citation, only papers published by 2021 can be recommended | 0.0638 [0.0597, 0.0680] | 0.0332 |
+| Co-trained mean-pool | 0.0432 [0.0399, 0.0462] | 0.0217 |
+| Co-trained attention | 0.0310 [0.0283, 0.0336] | 0.0155 |
+
+<sub>20,000 test users.</sub>
+
+This is not a fair contest, and it is not evidence that co-citation would recommend better to real
+readers. The histories were generated from citation links, so this method reads the same signal
+that built the test set. 37% of test examples contain a history-target pair that also occurs in
+training.
+
+It is not leakage either: it counts training examples only, the same ones the models trained on.
+What it shows is a limit of the benchmark. Much of the answer sits in the citation structure, and
+the text embeddings do not recover it. Real reading histories are the fix. The comparison this
+project can stand behind is attention against mean-pool, which use the same embeddings.
+
+---
+
+## Two smaller probes
+
+**Dispersion** (`diag_dispersion_eval.py`, 12,000 users). If tight histories favour averaging, the
+gap should shrink as histories get more diverse. From the tightest quartile to the most diverse
+the gaps are −0.0140, −0.0067, −0.0100 and −0.0033, and the last is not significant. That is
+suggestive only, because recall for both methods also falls as histories get more diverse.
+
+**Contaminated histories** (`diag_contaminated_hist.py`, 3,000 users). Replacing 0, 1 or 2 history
+papers with papers from distant fields gives gaps of −0.0050, −0.0017 and +0.0003. All three intervals include
+zero and both methods fall to near zero, so this says nothing either way.
 
 ---
 
@@ -484,7 +510,7 @@ fields of interest rather than naming papers, and retrieval runs from the
 corresponding category centroid.
 
 It fails, and it fails below the popularity floor. Category selection scores
-roughly 0.0002 at Recall@10 and 0.0012 at Recall@100, against a floor of 0.0125
+roughly 0.0002 at Recall@10 and 0.0012 at Recall@100 with 3 selected fields, against a floor of 0.0125
 and 0.0391.
 
 Read naively, 0.0002 looks like a bug. It isn't. The mechanism is geometric: the
@@ -589,14 +615,14 @@ epoch 1. That is the overfitting signal, and it survives.
 
 **Mitigation.** Early stopping. No regularization sweep.
 
-**Why not more.** Because the ablation says the attention tower shouldn't be
-there. A dropout and weight-decay sweep to close a mild train/val gap would mean
+**Why not more.** Because the evals say an average beats the attention tower on this
+data. A dropout and weight-decay sweep to close a mild train/val gap would mean
 carefully tuning a component my own evidence says to remove: optimization in
 service of a conclusion I had already disproven.
 
 The overfitting result is real and it's mild, and it's *subsumed* by the larger
-finding. The model isn't merely memorizing a bit, it's using an inductive bias
-that loses to an average regardless of how well it's regularized. Regularizing
+finding. The model isn't merely memorizing a bit, it loses to
+an average by far more than a mild overfit would explain. Regularizing
 harder would have made the wrong architecture slightly less wrong, and I'd have
 spent the runway polishing something I was about to conclude shouldn't exist.
 Early stopping is the mitigation proportionate to the size of the problem.
@@ -618,18 +644,18 @@ model I had evaluated.
 
 I resolved it by forensics rather than by reading a filename:
 
-- The hard-negative run has a val loss around 0.32 against roughly 0.065 for the
-  random-negative runs. Same data, same architecture, 5x separation — a
+- The chain-guarded run has a val loss around 0.32 against roughly 0.065 for the
+  unguarded runs. Same data, same architecture, 5x separation — a
   fingerprint that identifies which log is which. (The separation turned out to
   reflect differing validation-negative protocols rather than a changed training
   objective — see "On the loss scale" — but as an identifying signature it works
   regardless of its cause.)
-- The hard-negative run stopped at 4 epochs with validation rising after epoch 1,
+- The chain-guarded run stopped at 4 epochs with validation rising after epoch 1,
   so early stopping must have fired and `best.pt` must differ from `last.pt`. The
-  random-negative runs ran a full 8 epochs with validation still falling at the
+  unguarded runs ran a full 8 epochs with validation still falling at the
   end, so their `best` and `last` would be the same weights.
 - I loaded both checkpoints and compared the tensors directly. They differ. Only
-  the hard-negative run is consistent with that.
+  the chain-guarded run is consistent with that.
 
 That triangulation is sound and I believe the result. But needing to do it at all
 is the finding. Three separate instances of one class of gap in a single project:
@@ -643,24 +669,15 @@ they exist several months later than they should have.
 
 ## What this cost, and what it bought
 
-I spent the back half of this project's runway on diagnosis rather than on making
-the number go up, and I'd make the same call again.
+I spent the back half of this project on diagnosis rather than on making the number go up.
 
-What I'd have otherwise: a model with a few more points of Recall@10 from a
-regularization sweep and a longer history window, still probably losing to
-mean-pool, and no explanation for any of it. A number I couldn't defend in a room.
+What I have: a negative result measured on 20,000 users with intervals, a list of explanations
+that were tested and ruled out (failed training, collapsed attention, a removable projection, the
+wrong search space, an untrained paper tower), and a co-trained model that scores 2.3x the
+original and still loses to an average.
 
-What I have instead: a negative result with a mechanism. Attention loses to
-averaging on short, topically homogeneous histories. Six alternative explanations are
-ruled out by experiment rather than by assertion — the four original bug suspects, plus
-the untrained paper tower (training it doubled the model without closing the gap) and
-query–index geometry misalignment (co-training removed it and the gap held). The effect strengthens with
-sequence length, in the direction that identifies the cause. It reproduces
-independently in cold start, where the model drops below a baseline that ignores
-the user entirely. And the same embedding geometry explains both the popularity
-bias and the category-signal failure, which means these aren't four findings.
-They're one system understood four ways.
+What I do not have: a proven mechanism. The history-length result that I once treated as the
+mechanism did not survive a larger sample.
 
-The model is worse than an average. I know why, and I can show the work.
-
-That's the trade. I think it's the right one.
+What I would do first next time: run the simple baselines before training anything, check how much of the
+benchmark comes from the way the data was built, and put an interval on every comparison before writing a sentence about it.

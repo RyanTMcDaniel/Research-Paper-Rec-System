@@ -20,14 +20,19 @@ TORCH ONLY. No faiss. No retraining -- all four reuse the trained weights.
 """
 
 import os
+import sys
 
 import numpy as np
 import pandas as pd
 import torch
-import torch.nn as nn
 import torch.nn.functional as F
 
 REPO_ROOT   = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, REPO_ROOT)
+
+from scripts.eval import retrieval as rt  # noqa: E402
+from scripts.models.encoders import UserHistoryEncoder  # noqa: E402
+
 BASE        = os.environ.get("RPR_DATA_DIR", os.path.join(REPO_ROOT, "data", "training_data"))
 HISTORIES   = os.path.join(BASE, "histories.parquet")
 MATRIX_PATH = os.path.join(BASE, "paper_matrix.npy")
@@ -38,32 +43,18 @@ K           = 10
 N_EVAL      = 3000
 
 
-class UserHistoryEncoder(nn.Module):
-    """Same arch as trained. forward() takes a `mode` so we can ablate components
-    while reusing the exact trained weights -- no retraining needed."""
-    def __init__(self, embedding_dim=256, num_heads=2):
-        super().__init__()
-        self.attention = nn.MultiheadAttention(embed_dim=embedding_dim,
-                                               num_heads=num_heads, batch_first=True)
-        self.projection = nn.Linear(embedding_dim, embedding_dim)
-
-    def _pool(self, seq, m):
-        mask = m.unsqueeze(-1).float()
-        return (seq * mask).sum(1) / torch.clamp(mask.sum(1), min=1e-9)
+class AblationEncoder(UserHistoryEncoder):
+    """The shared user tower with a `mode` switch that bypasses one component at a time,
+    reusing the exact trained weights -- no retraining needed."""
 
     def forward(self, h, m, mode="full"):
         if mode in ("full", "no_projection"):
-            kpm = ~m.bool()
-            seq, _ = self.attention(h, h, h, key_padding_mask=kpm)
-            pooled = self._pool(seq, m)
+            seq, _ = self.attention(h, h, h, key_padding_mask=~m.bool())
         else:  # no_attention / meanpool -> pool the raw history vectors
-            pooled = self._pool(h, m)
-
+            seq = h
+        out = self.masked_mean(seq, m)
         if mode in ("full", "no_attention"):
-            out = self.projection(pooled)
-        else:  # no_projection / meanpool -> skip the linear map
-            out = pooled
-
+            out = self.projection(out)
         return F.normalize(out, p=2, dim=-1)
 
 
@@ -77,9 +68,9 @@ def ndcg_at_k(ranked, rel, k=10):
     return 1.0 / np.log2(topk.index(rel) + 2)
 
 def topk(q, matrix_t, paper_ids, k, exclude):
-    d = torch.cdist(q.unsqueeze(0), matrix_t).squeeze(0)
-    d[list(exclude)] = float('inf')
-    idx = torch.topk(d, k, largest=False).indices.cpu().numpy()
+    d = matrix_t @ q   # unit vectors: highest dot product == smallest L2 distance
+    d[list(exclude)] = -float('inf')
+    idx = torch.topk(d, k).indices.cpu().numpy()
     return [paper_ids[i] for i in idx]
 
 
@@ -89,7 +80,7 @@ def main():
     id_to_idx = {p: i for i, p in enumerate(paper_ids)}
     matrix_t = F.normalize(torch.from_numpy(matrix), p=2, dim=1)
 
-    model = UserHistoryEncoder(EMBED_DIM)
+    model = AblationEncoder(EMBED_DIM)
     model.load_state_dict(torch.load(CKPT_PATH, map_location='cpu'))
     model.eval()
 
@@ -117,12 +108,14 @@ def main():
             scores[mode]['r'].append(recall_at_k(ranked, pos, K))
             scores[mode]['n'].append(ndcg_at_k(ranked, pos, K))
 
-    print(f"{'config':<16} {'Recall@10':>10} {'NDCG@10':>10}")
-    print("-" * 38)
+    chain = test['chain_id'].to_numpy()
+    print(f"{'config':<16} {'Recall@10':>10} {'NDCG@10':>10}   Recall 95% CI")
+    print("-" * 58)
     for mode in modes:
         r = np.mean(scores[mode]['r'])
         n = np.mean(scores[mode]['n'])
-        print(f"{mode:<16} {r:>10.4f} {n:>10.4f}")
+        lo, hi = rt.cluster_ci(np.array(scores[mode]['r']), chain)
+        print(f"{mode:<16} {r:>10.4f} {n:>10.4f}   [{lo:.4f}, {hi:.4f}]")
 
     full = np.mean(scores['full']['r'])
     nop  = np.mean(scores['no_projection']['r'])

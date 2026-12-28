@@ -12,14 +12,18 @@ TORCH ONLY. No faiss.
 """
 
 import os
+import sys
 
 import numpy as np
 import pandas as pd
 import torch
-import torch.nn as nn
 import torch.nn.functional as F
 
 REPO_ROOT   = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, REPO_ROOT)
+
+from scripts.models.encoders import UserHistoryEncoder  # noqa: E402
+
 BASE        = os.environ.get("RPR_DATA_DIR", os.path.join(REPO_ROOT, "data", "training_data"))
 HISTORIES   = os.path.join(BASE, "histories.parquet")
 MATRIX_PATH = os.path.join(BASE, "paper_matrix.npy")
@@ -27,23 +31,6 @@ IDS_PATH    = os.path.join(BASE, "paper_ids.npy")
 CKPT_PATH   = os.path.join(REPO_ROOT, "scripts", "models", "user_history_encoder_best.pt")
 EMBED_DIM   = 256
 N_SAMPLE    = 300
-
-
-class UserHistoryEncoder(nn.Module):
-    def __init__(self, embedding_dim=256, num_heads=2):
-        super().__init__()
-        self.attention = nn.MultiheadAttention(embed_dim=embedding_dim,
-                                               num_heads=num_heads, batch_first=True)
-        self.projection = nn.Linear(embedding_dim, embedding_dim)
-
-    def forward(self, h, m):
-        kpm = ~m.bool()
-        # need_weights=True + average_attn_weights=True gives (B, L, L) averaged over heads
-        a, w = self.attention(h, h, h, key_padding_mask=kpm,
-                              need_weights=True, average_attn_weights=True)
-        mask = m.unsqueeze(-1).float()
-        pooled = (a * mask).sum(1) / torch.clamp(mask.sum(1), min=1e-9)
-        return F.normalize(self.projection(pooled), p=2, dim=-1), w
 
 
 def main():

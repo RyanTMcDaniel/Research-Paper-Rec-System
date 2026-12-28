@@ -47,12 +47,12 @@ import torch.nn.functional as F
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "retrieval"))
 
-from evaluate import CORPUS, IDS_PATH, MATRIX_PATH  # noqa: E402
+from evaluate import BASE, CORPUS, IDS_PATH, MATRIX_PATH  # noqa: E402
 from centroid_calc import build_pairs, compute_centroids, get_cats  # noqa: E402
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 CKPT_2T   = os.path.join(REPO_ROOT, "two_tower_model_best.pt")
-SCRATCH   = "/private/tmp/claude-501/-Users-ryanmcdaniel/a7fd4cc6-2a49-4466-80b7-a29a78771a2e/scratchpad"
+SCRATCH   = os.environ.get("RPR_SCRATCH_DIR", os.path.join(BASE, "scratch"))
 SAMPLE768 = os.path.join(SCRATCH, "sample_768.pt")
 REPORT    = os.path.join(SCRATCH, "embedding_space_diagnosis.md")
 

@@ -75,6 +75,7 @@ bal_acc = balanced_accuracy_score(yte, pred)
 print(f"\nlinear probe accuracy: {acc:.3f}")
 print(f"linear probe balanced accuracy: {bal_acc:.3f}")
 print(f"lift over majority baseline: {acc - maj:+.3f}")
-print(f"lift over majority baseline (balanced): {bal_acc - maj:+.3f}")
+chance = 1.0 / len(set(y))   # always guessing one class scores 1/n_classes on balanced accuracy
+print(f"balanced-accuracy chance level: {chance:.3f}  (lift {bal_acc - chance:+.3f})")
 print("\nper-field breakdown:")
 print(classification_report(yte, pred, zero_division=0))

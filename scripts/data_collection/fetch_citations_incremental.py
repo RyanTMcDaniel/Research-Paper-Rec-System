@@ -174,7 +174,7 @@ def main():
                 time.sleep(REQUEST_DELAY)
 
     print(f"\nDone. {CITATIONS_PATH} now covers the full expanded corpus.")
-    print("Next step: python3 scripts/training_data/build_histories.py")
+    print("Next step: python3 scripts/data_collection/build_histories.py")
 
 
 if __name__ == "__main__":

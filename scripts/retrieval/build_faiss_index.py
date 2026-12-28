@@ -1,101 +1,89 @@
 """
-Step 2 of 2: build a FAISS flat L2 index and verify nearest-neighbor search.
+Step 2 of 2: build the FAISS flat L2 index, verify it, and time it.
 
-This script imports faiss + numpy ONLY -- no torch. That's deliberate: torch and
-faiss each bundle their own OpenMP runtime, and loading both in one process hard-
-crashes Python on Apple Silicon. Run convert_cache_to_npy.py first to produce the
-.npy inputs this script reads.
+Imports faiss + numpy ONLY -- no torch. torch and faiss each bundle their own OpenMP runtime,
+and loading both in one process hard-crashes Python on Apple Silicon. Run
+convert_cache_to_npy.py first to produce the .npy inputs.
 
-Flat L2 (IndexFlatL2) is exact brute-force search and matches the p=2 Euclidean
-distance the triplet loss trains on. Per the plan: start flat for correctness,
-upgrade to IVF for speed later (Step 5 / Step 9).
+Vectors are L2-normalized before indexing. The user tower outputs unit vectors, and only when
+both sides are unit-norm does L2 distance rank papers the way the offline eval does. An earlier
+version indexed raw vectors (norm ~4.2), which makes user queries return essentially nothing
+useful. check_faiss_parity.py proves the index and the eval agree.
 
-Today: run against the FROZEN cache's numpy export to prove the pipeline works.
-Tomorrow: re-export from the TRAINED paper tower, rerun this unchanged.
+    python scripts/retrieval/build_faiss_index.py
+    python scripts/retrieval/build_faiss_index.py --matrix paper_matrix_cotrained.npy \
+        --out paper_index_cotrained.faiss
 """
 
+import argparse
 import os
 import time
-import numpy as np
+
 import faiss
+import numpy as np
 
-
-# ---------- CONFIG ----------
 REPO_ROOT   = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 BASE        = os.environ.get("RPR_DATA_DIR", os.path.join(REPO_ROOT, "data", "training_data"))
-MATRIX_PATH = os.path.join(BASE, "paper_matrix.npy")
 IDS_PATH    = os.path.join(BASE, "paper_ids.npy")
-INDEX_OUT   = os.path.join(BASE, "paper_index.faiss")
-IDMAP_OUT   = os.path.join(BASE, "paper_index_ids.npy")
 EMBED_DIM   = 256
 
 
-def load_embeddings(matrix_path, ids_path):
-    """
-    Load the precomputed numpy matrix and its aligned paperId array.
-    matrix[i] is the embedding for paper_ids[i] -- that alignment is how a FAISS
-    search result (a row number) maps back to a real paperId.
-    """
-    matrix = np.load(matrix_path)
+def load_embeddings(matrix_path: str, ids_path: str) -> tuple[np.ndarray, np.ndarray]:
+    """matrix[i] is the embedding for paper_ids[i]; a FAISS row number maps back through that."""
+    matrix = np.load(matrix_path).astype("float32")  # FAISS requires float32
     paper_ids = np.load(ids_path, allow_pickle=True)
-
-    matrix = matrix.astype("float32")  # FAISS requires float32
     assert matrix.shape[1] == EMBED_DIM, f"expected dim {EMBED_DIM}, got {matrix.shape[1]}"
     assert not np.isnan(matrix).any(), "NaN in embeddings -- do not index a corrupt matrix"
     assert matrix.shape[0] == len(paper_ids), "matrix rows and id count must match"
-
     return matrix, paper_ids
 
 
-def build_index(matrix):
-    """Flat L2 index. No training step needed for a flat index -- just add vectors."""
-    index = faiss.IndexFlatL2(EMBED_DIM)
-    index.add(matrix)
+def build_index(matrix: np.ndarray) -> faiss.IndexFlatL2:
+    """Exact search over unit-normalized vectors. Leaves the caller's matrix unchanged."""
+    unit = matrix / np.clip(np.linalg.norm(matrix, axis=1, keepdims=True), 1e-9, None)
+    index = faiss.IndexFlatL2(matrix.shape[1])
+    index.add(unit.astype("float32"))
     return index
 
 
-def sanity_check(index, matrix, paper_ids, k=5):
-    """
-    Query the index with a vector that IS in the index (row 0).
-    A correct index must return row 0 itself as the #1 nearest neighbor with
-    distance ~0. If it doesn't, the index is wired wrong.
-    """
-    query = matrix[0:1]  # (1, D) -- FAISS expects a 2D batch of queries
-    distances, indices = index.search(query, k)
-
-    print("\n--- sanity check: querying with paper row 0 ---")
-    print("query paperId:", paper_ids[0])
-    print("top-k result rows:   ", indices[0])
-    print("top-k distances:     ", distances[0])
-    print("top-k paperIds:      ", [paper_ids[i] for i in indices[0]])
-
-    assert indices[0][0] == 0, "self should be the nearest neighbor -- index is wrong"
+def sanity_check(index: faiss.IndexFlatL2, paper_ids: np.ndarray, k: int = 5) -> None:
+    """Stored vectors are unit-norm, and a paper's nearest neighbor is itself."""
+    query = index.reconstruct(0)[None]
+    assert abs(np.linalg.norm(query) - 1.0) < 1e-3, "index vectors are not unit-norm"
+    distances, rows = index.search(query, k)
+    assert rows[0][0] == 0, "self should be the nearest neighbor -- index is wrong"
     assert distances[0][0] < 1e-3, f"self-distance should be ~0, got {distances[0][0]}"
-    print("PASS: nearest neighbor of row 0 is itself at distance ~0")
+    print(f"PASS: unit-norm vectors, and paper {paper_ids[0]} is its own nearest neighbor")
+
+
+def time_queries(index: faiss.IndexFlatL2, n: int = 100, k: int = 10, seed: int = 0) -> None:
+    rows = np.random.default_rng(seed).choice(index.ntotal, size=n, replace=False)
+    ms = []
+    for row in rows:
+        q = index.reconstruct(int(row))[None]
+        t0 = time.perf_counter()
+        index.search(q, k)
+        ms.append((time.perf_counter() - t0) * 1000)
+    print(f"single-query search (k={k}, {n} queries): mean {np.mean(ms):.2f} ms, "
+          f"p95 {np.percentile(ms, 95):.2f} ms")
 
 
 def main():
-    print(f"loading embeddings from {MATRIX_PATH} ...")
-    matrix, paper_ids = load_embeddings(MATRIX_PATH, IDS_PATH)
-    print(f"loaded {matrix.shape[0]} vectors, dim {matrix.shape[1]}")
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--matrix", default="paper_matrix.npy", help="file name inside the data folder")
+    ap.add_argument("--out", default="paper_index.faiss", help="file name inside the data folder")
+    args = ap.parse_args()
 
-    print("building flat L2 index ...")
-    t0 = time.time()
+    matrix, paper_ids = load_embeddings(os.path.join(BASE, args.matrix), IDS_PATH)
+    print(f"loaded {matrix.shape[0]:,} vectors, dim {matrix.shape[1]}")
     index = build_index(matrix)
-    print(f"index built in {time.time() - t0:.2f}s, ntotal = {index.ntotal}")
+    sanity_check(index, paper_ids)
+    time_queries(index)
 
-    # timing: this is the sub-50ms retrieval number the plan targets
-    q = matrix[0:1]
-    t0 = time.time()
-    index.search(q, 10)
-    print(f"single query (k=10) took {(time.time() - t0) * 1000:.2f} ms")
-
-    sanity_check(index, matrix, paper_ids)
-
-    faiss.write_index(index, INDEX_OUT)
-    np.save(IDMAP_OUT, np.array(paper_ids))
-    print(f"\nsaved index -> {INDEX_OUT}")
-    print(f"saved id map -> {IDMAP_OUT}")
+    out = os.path.join(BASE, args.out)
+    faiss.write_index(index, out)
+    np.save(os.path.splitext(out)[0] + "_ids.npy", paper_ids)
+    print(f"saved index -> {out}")
 
 
 if __name__ == "__main__":

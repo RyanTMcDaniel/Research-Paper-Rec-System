@@ -1,26 +1,17 @@
 import os
+import sys
 
 import numpy as np
 import torch
-import torch.nn as nn
 import pandas as pd
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, REPO_ROOT)
+
+from scripts.models.encoders import UserHistoryEncoder  # noqa: E402
+
 BASE = os.environ.get("RPR_DATA_DIR", os.path.join(REPO_ROOT, "data", "training_data"))
 CKPT = os.path.join(REPO_ROOT, "scripts", "models", "user_history_encoder_best.pt")
-
-class UserHistoryEncoder(nn.Module):
-    def __init__(self, embedding_dim=256, num_heads=2):
-        super().__init__()
-        self.attention = nn.MultiheadAttention(embed_dim=embedding_dim,
-                                               num_heads=num_heads, batch_first=True)
-        self.projection = nn.Linear(embedding_dim, embedding_dim)
-    def forward(self, h, m):
-        kpm = ~m.bool()
-        a, _ = self.attention(h, h, h, key_padding_mask=kpm)
-        mask = m.unsqueeze(-1).float()
-        pooled = (a * mask).sum(1) / torch.clamp(mask.sum(1), min=1e-9)
-        return self.projection(pooled), _
 
 matrix = np.load(os.path.join(BASE, "paper_matrix.npy")).astype("float32")
 paper_ids = [str(p) for p in np.load(os.path.join(BASE, "paper_ids.npy"), allow_pickle=True)]
@@ -46,7 +37,9 @@ for _, row in test.iterrows():
     L = hv.shape[0]
 
     with torch.no_grad():
-        fp, _ = model(hv.unsqueeze(0), torch.ones(1, L))
+        # deliberately the pre-normalize output: the shared forward() always returns norm 1.0,
+        # which would hide the very growth this script exists to catch
+        fp, _ = model.encode_unnormalized(hv.unsqueeze(0), torch.ones(1, L))
     fp = fp.squeeze(0)
     mp = hv.mean(0)
 

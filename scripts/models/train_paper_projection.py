@@ -23,7 +23,7 @@ Objective is reproduced exactly from two_tower.py:
   only because that normalization is intrinsic to the frozen user tower's forward -- it is the
   eval query, not an extra step.)
 
-Reuses repo code: UserHistoryEncoder (scripts.eval.evaluate, the normalized/eval definition),
+Reuses repo code: UserHistoryEncoder (scripts.models.encoders, the shared normalized definition),
 sample_negatives + collate_cached (scripts.models.two_tower). Torch only, never FAISS.
 MPS for the model forward; in-batch negative SAMPLING is done on CPU (avoids the MPS
 Generator limitation) and is deterministic at val for comparable early-stopping.
@@ -46,7 +46,7 @@ from torch.utils.data import Dataset, DataLoader
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, REPO_ROOT)
 
-from scripts.eval.evaluate import UserHistoryEncoder            # normalized (eval) tower # noqa: E402
+from scripts.models.encoders import UserHistoryEncoder  # noqa: E402
 from scripts.models.two_tower import sample_negatives, collate_cached  # noqa: E402
 
 # ---- CONFIG (mirrors two_tower.py __main__) ----

@@ -1,10 +1,17 @@
-import time
 import os
+import sys
+import time
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.data import Dataset, DataLoader
 import pandas as pd
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, REPO_ROOT)
+
+from scripts.models.encoders import UserHistoryEncoder  # noqa: E402
 
 
 # ---------- MODEL DEFINITIONS ----------
@@ -34,36 +41,6 @@ class PaperEncoder(nn.Module):
         return embedding
 
 
-class UserHistoryEncoder(nn.Module):
-    def __init__(self, embedding_dim=256, num_heads=2):
-        super().__init__()
-        self.attention = nn.MultiheadAttention(
-            embed_dim=embedding_dim,
-            num_heads=num_heads,
-            batch_first=True
-        )
-        self.projection = nn.Linear(embedding_dim, embedding_dim)
-
-    def forward(self, history_embeddings, history_mask):
-        key_padding_mask = ~history_mask.bool()
-
-        attn_output, attn_weights = self.attention(
-            query=history_embeddings,
-            key=history_embeddings,
-            value=history_embeddings,
-            key_padding_mask=key_padding_mask
-        )
-
-        mask = history_mask.unsqueeze(-1).float()
-        summed = (attn_output * mask).sum(dim=1)
-        counts = mask.sum(dim=1)
-        counts = torch.clamp(counts, min=1e-9)
-        mean_pooled = summed / counts
-
-        user_embedding = self.projection(mean_pooled)
-        return user_embedding, attn_weights
-
-
 # ---------- CACHED DATASET ----------
 
 class CachedTripletDataset(Dataset):
@@ -76,12 +53,14 @@ class CachedTripletDataset(Dataset):
     Also returns chain_id so the training loop can avoid same-chain false
     negatives during in-batch negative sampling.
 
-    embedding_cache: dict {paperId: tensor(256,)}
+    embedding_cache: dict {paperId: tensor(256,)}. Raw cache vectors have norm ~4.2; every
+    vector is L2-normalized here so history, positive and negative all sit on the same unit
+    sphere as the user tower's output -- the geometry evaluate.py searches.
     No negative_id -- negatives sampled in-batch in the training loop.
     """
     def __init__(self, histories_df, embedding_cache, embedding_dim=256):
         self.data = histories_df.reset_index(drop=True)
-        self.cache = embedding_cache
+        self.cache = {pid: F.normalize(emb, p=2, dim=-1) for pid, emb in embedding_cache.items()}
         self.embedding_dim = embedding_dim
 
         # map each distinct chain_id to an integer so it can ride along as a tensor
