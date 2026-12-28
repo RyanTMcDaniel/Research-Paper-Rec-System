@@ -4,7 +4,7 @@ from here.
 
 It used to be copy-pasted into nine files, and the copies drifted: the eval versions
 L2-normalized their output and the training version did not, so retraining from this repo
-would have brought back the exploding-norm bug (README, Engineering notes).
+would have brought back the exploding-norm bug (docs/DETAILS.md, Engineering notes).
 """
 
 import torch
