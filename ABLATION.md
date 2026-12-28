@@ -11,8 +11,9 @@ a proven cause. The leading explanation is the data: histories are short, synthe
 topically tight, so a plain average is already close to the best estimate and a learned
 weighting mostly adds variance.
 
-**A stronger baseline exists.** Counting which papers were cited together in the training
-chains, with no embeddings at all, scores 0.0896. See [Co-citation](#a-stronger-baseline-co-citation).
+**The benchmark favours citation signal.** The histories are built from citation links, so counting
+which papers appear together in the training chains scores 0.0896. That says more about the
+synthetic data than about the models. See [Co-citation](#a-check-on-the-data-co-citation).
 
 **Two corrections to earlier versions of this document.** Experiment 5 used to be called the
 sharpest result, showing that the gap widens with history length. On 20,000 users it does
@@ -34,7 +35,7 @@ an experiment was not rerun larger, and each table says which it is.
 7. [Is the paper tower the culprit? — train it](#experiment-7-is-the-paper-tower-the-culprit--train-it) — the untrained projection
 8. [**Co-train both towers**](#experiment-8-co-train-both-towers) — the fix the chain implies, and the gap holds
 
-Also: [co-citation baseline](#a-stronger-baseline-co-citation) · [dispersion and contaminated histories](#two-smaller-probes) · [the category arm](#the-category-arm-and-why-its-reported-separately) · [overfitting](#overfitting) · [artifact-provenance note](#a-note-on-artifact-provenance)
+Also: [co-citation check](#a-check-on-the-data-co-citation) · [dispersion and contaminated histories](#two-smaller-probes) · [the category arm](#the-category-arm-and-why-its-reported-separately) · [overfitting](#overfitting) · [artifact-provenance note](#a-note-on-artifact-provenance)
 
 ---
 
@@ -462,7 +463,7 @@ not, and Experiment 8 is not evidence for it.
 
 ---
 
-## A stronger baseline: co-citation
+## A check on the data: co-citation
 
 **Script.** `scripts/eval/evaluate.py`, co-citation rows. For each user, score every paper by how
 often it was cited alongside the history papers in *training* chains. No embeddings and no
@@ -477,11 +478,15 @@ learned parameters.
 
 <sub>20,000 test users.</sub>
 
-This has a home advantage. The histories *are* co-citation windows, so the baseline uses the same
-signal that generated the test set, and 37% of test examples contain a history-target pair that
-also occurs in training. Even so, it is the first baseline to check for this task, and I had not
-checked it. It cannot recommend a paper that no training chain cites, which is where embeddings
-have a real job. A hybrid of the two is the obvious next step.
+This is not a fair contest, and it is not evidence that co-citation would recommend better to real
+readers. The histories were generated from citation links, so this method reads the same signal
+that built the test set. 37% of test examples contain a history-target pair that also occurs in
+training.
+
+It is not leakage either: it counts training examples only, the same ones the models trained on.
+What it shows is a limit of the benchmark. Much of the answer sits in the citation structure, and
+the text embeddings do not recover it. Real reading histories are the fix. The comparison this
+project can stand behind is attention against mean-pool, which use the same embeddings.
 
 ---
 
@@ -674,5 +679,5 @@ original and still loses to an average.
 What I do not have: a proven mechanism. The history-length result that I once treated as the
 mechanism did not survive a larger sample.
 
-What I would do first next time: run popularity, mean-pool and co-citation baselines before
-training anything, and put an interval on every comparison before writing a sentence about it.
+What I would do first next time: run the simple baselines before training anything, check how much of the
+benchmark comes from the way the data was built, and put an interval on every comparison before writing a sentence about it.

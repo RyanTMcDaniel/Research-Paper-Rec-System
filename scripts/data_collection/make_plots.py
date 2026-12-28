@@ -221,7 +221,6 @@ def fig_popularity_bias():
 # =============================================================================
 def fig_main_eval():
     rows = [  # label, Recall@10, 95% interval, colour
-        ("Co-citation counts",          0.0896, 0.0847, 0.0942, "#444444"),
         ("Mean-pool, co-trained",       0.0432, 0.0399, 0.0462, C_MPOOL),
         ("Attention, co-trained",       0.0310, 0.0283, 0.0336, C_TOWER),
         ("Mean-pool, original",         0.0213, 0.0192, 0.0234, C_MPOOL),
@@ -236,14 +235,13 @@ def fig_main_eval():
     ax.barh(y, recall, height=0.62, color=[r[4] for r in rows],
             xerr=err, error_kw={"ecolor": "#222222", "elinewidth": 1.2, "capsize": 3})
     for yi, r in zip(y, rows):
-        ax.text(r[3] + 0.0012, yi, f"{r[1]:.4f}", va="center", fontsize=9.5)
+        ax.text(r[3] + 0.0006, yi, f"{r[1]:.4f}", va="center", fontsize=9.5)
     ax.set_yticks(y)
     ax.set_yticklabels([r[0] for r in rows])
     ax.set_xlabel("Recall@10 (bars: 95% intervals over citation chains)")
-    ax.set_xlim(0, 0.105)
+    ax.set_xlim(0, 0.052)
     ax.grid(axis="y", visible=False)
-    ax.set_title("Averaging beats attention in both embedding spaces,\n"
-                 "and co-citation counts beat both", loc="left")
+    ax.set_title("Averaging beats attention in both embedding spaces", loc="left")
     fig.text(0.01, -0.03, "Offline evaluation, 20,000 test users, 253,703 papers ranked. "
              "Source: scripts/eval/evaluate.py", fontsize=8, color="#666666")
     fig.tight_layout()

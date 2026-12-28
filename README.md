@@ -9,7 +9,7 @@ patterns.
 
 **It lost to averaging the same embeddings.** I tested the explanations one at a time, found two
 bugs in my own system along the way, and more than doubled the model's recall by training both
-towers together. It still loses to the average, and a simple co-citation count beats both.
+towers together. It still loses to the average.
 
 ![Main benchmark](figures/main_eval.png)
 
@@ -20,8 +20,7 @@ user, ranked against all 253,703 papers.
 
 | Method | Recall@10 | 95% interval | NDCG@10 |
 |---|---|---|---|
-| Co-citation counts | **0.0896** | 0.0847 to 0.0942 | 0.0475 |
-| Mean-pool, co-trained embeddings | 0.0432 | 0.0399 to 0.0462 | 0.0217 |
+| Mean-pool, co-trained embeddings | **0.0432** | 0.0399 to 0.0462 | 0.0217 |
 | Attention, both towers co-trained | 0.0310 | 0.0283 to 0.0336 | 0.0155 |
 | Mean-pool, original embeddings | 0.0213 | 0.0192 to 0.0234 | 0.0110 |
 | Attention, original model | 0.0134 | 0.0117 to 0.0151 | 0.0069 |
@@ -91,8 +90,12 @@ python scripts/recommend.py "Neural Collaborative Filtering"
 ## Limits
 
 - No real users, no deployment and no online test.
-- The co-citation baseline has a home advantage, because the test histories are themselves
-  co-citation windows. 37% of test examples contain a history-target pair that also occurs in training.
+- The reading histories are built from citation links, so this benchmark rewards citation signal. As
+  a check, counting which papers appear together in training examples scores 0.0896 (0.0847 to
+  0.0942). It uses the same signal that generated the test, so it shows the limits of the synthetic
+  data, not a better recommender for real readers. See
+  [ABLATION.md](ABLATION.md#a-check-on-the-data-co-citation).
+- 37% of test examples contain a history-target pair that also occurs in training.
 - The corpus is 74% computer science by primary field.
 - The original training notebook is gone, so the first checkpoint cannot be reproduced exactly.
 - Why attention loses is not proven. Short, single-topic synthetic histories are the leading
